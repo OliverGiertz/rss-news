@@ -329,9 +329,10 @@ class TestWordpressPublish(unittest.TestCase):
         payload = [c for c in mock_wp_request.call_args_list if c.kwargs.get("endpoint") == "posts"][0].kwargs["payload"]
         self.assertEqual(payload.get("categories"), [77])
 
+    @patch("backend.app.wordpress.rewrite.generate_seo_and_category", return_value={})
     @patch("backend.app.wordpress._upload_featured_media")
     @patch("backend.app.wordpress._wp_request")
-    def test_publish_omits_category_when_no_rule_matches(self, mock_wp_request, mock_upload_media) -> None:
+    def test_publish_omits_category_when_no_rule_matches(self, mock_wp_request, mock_upload_media, _seo) -> None:
         def _fake_wp_request(**kwargs):
             if kwargs.get("method") == "POST" and kwargs.get("endpoint") == "posts":
                 return {"id": 902, "link": "https://example.org/?p=902"}
@@ -373,6 +374,63 @@ class TestWordpressPublish(unittest.TestCase):
         publish_article_draft(article)
         payload = [c for c in mock_wp_request.call_args_list if c.kwargs.get("endpoint") == "posts"][0].kwargs["payload"]
         self.assertNotIn("categories", payload)
+
+    @patch("backend.app.wordpress.rewrite.generate_seo_and_category")
+    @patch("backend.app.wordpress._upload_featured_media")
+    @patch("backend.app.wordpress._wp_request")
+    def test_publish_sends_seo_fields_and_campsite_category(self, mock_wp_request, mock_upload_media, mock_seo) -> None:
+        mock_seo.return_value = {"seo_title": "ADAC-Superplatz 2027", "seo_description": "Beschreibung.", "category": ""}
+
+        def _fake(**kwargs):
+            endpoint = kwargs.get("endpoint", "")
+            if kwargs.get("method") == "GET" and endpoint.startswith("categories?slug=stellplaetze"):
+                return [{"id": 2115, "slug": "stellplaetze"}]
+            if kwargs.get("method") == "POST" and endpoint == "posts":
+                return {"id": 904, "link": "https://example.org/?p=904"}
+            return {}
+
+        mock_wp_request.side_effect = _fake
+        article = {
+            "title": "Vier neue Superplaetze: ADAC-Superplatz 2027",
+            "content_raw": "Inhalt",
+            "source_url": "https://example.com/source",
+            "canonical_url": "https://example.com/source",
+            "meta_json": '{"generated_tags":["Campingplatz"]}',
+        }
+        publish_article_draft(article)
+        payload = [c for c in mock_wp_request.call_args_list if c.kwargs.get("endpoint") == "posts"][0].kwargs["payload"]
+        self.assertEqual(payload.get("categories"), [2115])
+        self.assertEqual(payload["meta"]["_genesis_description"], "Beschreibung.")
+        self.assertEqual(payload["meta"]["_genesis_title"], "ADAC-Superplatz 2027")
+        self.assertEqual(payload["meta"]["_open_graph_description"], "Beschreibung.")
+
+    @patch("backend.app.wordpress.rewrite.generate_seo_and_category")
+    @patch("backend.app.wordpress._upload_featured_media")
+    @patch("backend.app.wordpress._wp_request")
+    def test_publish_uses_ai_category_when_no_rule_matches(self, mock_wp_request, mock_upload_media, mock_seo) -> None:
+        mock_seo.return_value = {"seo_title": "T", "seo_description": "D", "category": "vanlife"}
+
+        def _fake(**kwargs):
+            endpoint = kwargs.get("endpoint", "")
+            if kwargs.get("method") == "GET" and endpoint.startswith("categories?slug=vanlife"):
+                return [{"id": 2200, "slug": "vanlife"}]
+            if kwargs.get("method") == "POST" and endpoint == "posts":
+                return {"id": 905, "link": "https://example.org/?p=905"}
+            return {}
+
+        mock_wp_request.side_effect = _fake
+        article = {
+            "title": "Weihnachten 2021",
+            "content_raw": "Inhalt",
+            "source_url": "https://example.com/source",
+            "canonical_url": "https://example.com/source",
+            "meta_json": '{"generated_tags":[]}',
+        }
+        publish_article_draft(article)
+        payload = [c for c in mock_wp_request.call_args_list if c.kwargs.get("endpoint") == "posts"][0].kwargs["payload"]
+        self.assertEqual(payload.get("categories"), [2200])
+        mock_seo.assert_called_once()
+        self.assertIn("vanlife", mock_seo.call_args.args[2])
 
 
 if __name__ == "__main__":

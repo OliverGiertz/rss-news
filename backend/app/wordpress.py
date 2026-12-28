@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from . import categorize
 from . import repositories
+from . import rewrite
 from .config import get_settings
 
 
@@ -620,10 +621,21 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
     if tag_ids:
         payload["tags"] = tag_ids
 
-    # Without an explicit category WordPress files everything under "Allgemein".
-    # Leaving it unset when no rule matches is deliberate: a wrong category is
-    # harder to spot later than a handful of posts in the catch-all.
+    # Kategorie: zuerst die Stichwort-Regeln, sonst schlaegt OpenAI aus der festen
+    # Liste vor. Ohne Treffer bleibt der Beitrag in "Allgemein" - eine falsche
+    # Kategorie faellt spaeter schwerer auf als ein paar Beitraege im Sammelbecken.
     slug = categorize.category_slug(title, tag_names)
+    seo: dict[str, Any] = {}
+    if settings.wordpress_seo_enabled or not slug:
+        try:
+            seo = rewrite.generate_seo_and_category(
+                title,
+                article.get("content_rewritten") or article.get("content_raw") or "",
+                None if slug else categorize.allowed_slugs(),
+            )
+        except Exception as seo_exc:  # SEO/Kategorie sind Zugabe, Veroeffentlichen darf nie daran scheitern
+            _logger.warning("SEO/Kategorie-Erzeugung fehlgeschlagen fuer Artikel #%s: %s", article.get("id"), seo_exc)
+    slug = slug or seo.get("category") or None
     if slug:
         category_id = _resolve_wp_category_id(
             base_url=settings.wordpress_base_url,
@@ -634,9 +646,22 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
             payload["categories"] = [category_id]
     else:
         _logger.info(
-            "Keine Kategorie-Regel für Artikel #%s (%s) - bleibt in der Standardkategorie",
+            "Keine Kategorie fuer Artikel #%s (%s) - bleibt in der Standardkategorie",
             article.get("id"), title[:60],
         )
+    if settings.wordpress_seo_enabled and seo.get("seo_description"):
+        # The SEO Framework; die Felder muessen im Blog per Plugin (vot-site >= 1.3.0)
+        # fuer die REST-API freigegeben sein, sonst ignoriert WordPress sie.
+        seo_meta = {
+            "_genesis_description": seo["seo_description"],
+            "_open_graph_description": seo["seo_description"],
+            "_twitter_description": seo["seo_description"],
+        }
+        if seo.get("seo_title"):
+            seo_meta["_genesis_title"] = seo["seo_title"]
+            seo_meta["_open_graph_title"] = seo["seo_title"]
+            seo_meta["_twitter_title"] = seo["seo_title"]
+        payload["meta"] = seo_meta
 
     if wp_post_id:
         result = _wp_request(

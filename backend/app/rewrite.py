@@ -202,3 +202,63 @@ def merge_generated_tags(meta_json: str | None, tags: list[str]) -> str:
             meta = {}
     meta["generated_tags"] = _normalize_tags(tags)
     return json.dumps(meta, ensure_ascii=False)
+
+
+SEO_TITLE_MAX = 60
+SEO_DESCRIPTION_MAX = 155
+
+
+def _cut(text: str, limit: int) -> str:
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return cut or text[:limit]
+
+
+def generate_seo_and_category(
+    title: str, text: str, category_slugs: list[str] | None = None
+) -> dict[str, Any]:
+    """SEO-Titel, Meta-Beschreibung und (optional) Kategorie in einem OpenAI-Aufruf.
+
+    Die Kategorie darf nur aus `category_slugs` stammen, sonst wird sie verworfen.
+    Rueckgabe: {"seo_title", "seo_description", "category"}; fehlende Werte sind leer.
+    """
+    plain = re.sub(r"<[^>]+>", " ", text or "")
+    plain = re.sub(r"\s+", " ", plain).strip()[:3500]
+    if not plain:
+        return {"seo_title": "", "seo_description": "", "category": ""}
+    cat_hint = ""
+    if category_slugs:
+        cat_hint = (
+            " Waehle ausserdem genau eine Kategorie aus dieser Liste (Slug): "
+            + ", ".join(category_slugs)
+            + ". Hinweise: stellplaetze = Stell- und Campingplaetze; fahrzeug = Technik am Van; "
+            "news = News und Branche; recht-vorschriften = Recht und Maut."
+        )
+    prompt = (
+        "Erstelle SEO-Angaben fuer einen deutschen Blogbeitrag. "
+        f"seo_title: maximal {SEO_TITLE_MAX} Zeichen, praegnant, Hauptthema vorn, kein Clickbait. "
+        f"seo_description: {SEO_DESCRIPTION_MAX - 25} bis {SEO_DESCRIPTION_MAX} Zeichen, "
+        "Du-Form oder neutral, nennt den Nutzen, vollstaendiger Satz, keine Anfuehrungszeichen."
+        + cat_hint
+        + ' Antworte ausschliesslich als JSON-Objekt mit den Schluesseln "seo_title", '
+        '"seo_description"' + (', "category"' if category_slugs else "") + ".\n\n"
+        f"Titel: {title}\n\nText:\n{plain}"
+    )
+    raw = _openai_chat("Du bist ein SEO-Redakteur fuer einen Camping- und Vanlife-Blog.", prompt, temperature=0.2)
+    match = re.search(r"\{[\s\S]*\}", raw)
+    try:
+        data = json.loads(match.group(0)) if match else {}
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    category = str(data.get("category") or "").strip().lower()
+    if category not in (category_slugs or []):
+        category = ""
+    return {
+        "seo_title": _cut(str(data.get("seo_title") or ""), SEO_TITLE_MAX),
+        "seo_description": _cut(str(data.get("seo_description") or ""), SEO_DESCRIPTION_MAX),
+        "category": category,
+    }

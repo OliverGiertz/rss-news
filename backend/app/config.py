@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     # every unknown one used to be created on the spot - that is how 955 posts
     # accumulated 3.055 tags, 1.683 of them used exactly once.
     wordpress_max_tags_per_post: int = 5
+    wordpress_seo_enabled: bool = True
     wordpress_new_tag_min_proposals: int = 3
     openai_api_key: str | None = Field(default=None, validation_alias=AliasChoices("OPENAI_API_KEY"))
     openai_model: str = "gpt-4o-mini"

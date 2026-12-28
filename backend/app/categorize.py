@@ -25,7 +25,9 @@ CATEGORY_SLUGS: dict[str, str] = {
     "recht-vorschriften": "recht-vorschriften",
     "fahrzeug-technik": "fahrzeug",
     "ausruestung-tests": "ausruestung-tests",
-    "campingplaetze": "campingplaetze",
+    # Seit der Neuordnung des Blogs gibt es keine eigene Kategorie mehr: Campingplaetze
+    # und Stellplaetze liegen gemeinsam in "Stell- & Campingplaetze" (Slug stellplaetze).
+    "campingplaetze": "stellplaetze",
     "stellplaetze": "stellplaetze",
     "news-branche": "news",
     "reiseziele": "reiseziele",
@@ -244,3 +246,8 @@ def category_slug(title: str, tags: Sequence[str] | None = None) -> str | None:
     """Return the WordPress category slug for an article, or None."""
     key = classify(title, tags)
     return CATEGORY_SLUGS.get(key) if key else None
+
+
+def allowed_slugs() -> list[str]:
+    """Alle Kategorie-Slugs, die der Blog kennt (ohne Doppelungen, stabile Reihenfolge)."""
+    return list(dict.fromkeys(CATEGORY_SLUGS.values()))

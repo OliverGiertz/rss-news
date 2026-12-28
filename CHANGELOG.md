@@ -1,3 +1,11 @@
+## [1.11.0] - 2026-12-28
+
+### 🏷 Kategorie und SEO beim Anlegen in WordPress
+  - **Kategorie-Fix:** Die Regel „Campingplätze“ zeigte auf einen Slug, den es im Blog nicht mehr gibt; solche Beiträge landeten in „Allgemein“. Sie gehen jetzt in „Stell- & Campingplätze“ (`stellplaetze`).
+  - **Kategorie per KI als Rückfall:** Greift keine Stichwort-Regel, wählt OpenAI genau eine Kategorie aus der festen Liste der Blog-Kategorien. Ohne Treffer bleibt „Allgemein“.
+  - **SEO-Angaben (The SEO Framework):** SEO-Titel (max. 60 Zeichen) und Meta-Beschreibung (max. 155 Zeichen) werden erzeugt und beim Anlegen/Aktualisieren des Entwurfs gesetzt (inkl. Open Graph und Twitter). Voraussetzung im Blog: Plugin `vot-site` ab 1.3.0 (gibt die Felder für die REST-API frei). Abschaltbar mit `WORDPRESS_SEO_ENABLED=false`.
+  - Schlägt die KI-Erzeugung fehl, wird trotzdem angelegt (nur ohne SEO-Felder).
+
 ## [1.10.1] - 2026-12-28
 
 ### 🛠 Fix: Bewertungsfehler lehnen Artikel nicht mehr ab
