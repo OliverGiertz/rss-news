@@ -1,3 +1,4 @@
+import hmac
 import asyncio
 from contextlib import asynccontextmanager
 import csv
@@ -658,11 +659,12 @@ def api_run_ingestion(payload: IngestionRunRequest, username: str = Depends(requ
 # ---------------------------------------------------------------------------
 
 def _require_api_key(request: Request) -> None:
-    api_key = request.headers.get("X-API-Key") or request.query_params.get("api_key")
+    # Nur ueber den Header (ein Schluessel in der URL landet in Zugriffsprotokollen), zeitkonstanter Vergleich.
+    api_key = request.headers.get("X-API-Key", "")
     expected = settings.n8n_api_key
     if not expected:
         raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="N8N_API_KEY nicht konfiguriert")
-    if api_key != expected:
+    if not hmac.compare_digest(api_key.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Ungültiger API-Key")
 
 
@@ -722,10 +724,11 @@ async def telegram_webhook(request: Request) -> dict:
 
     # Verify secret token
     secret = settings.telegram_webhook_secret
-    if secret:
-        incoming = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-        if incoming != secret:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid secret")
+    if not secret:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="TELEGRAM_WEBHOOK_SECRET nicht konfiguriert")
+    incoming = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not hmac.compare_digest(incoming.encode("utf-8"), secret.encode("utf-8")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid secret")
 
     body = await request.body()
     try:

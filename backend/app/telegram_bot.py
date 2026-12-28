@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import logging
 from typing import Any
 from urllib.error import URLError
@@ -13,7 +14,8 @@ from .config import get_settings
 logger = logging.getLogger(__name__)
 
 _BASE = "https://api.telegram.org/bot{token}/{method}"
-_N8N_APP_RELEASE_WEBHOOK = "https://n8n.vanityontour.de/webhook/tg-app-release-bot-v1/webhook"
+# Optional: Weiterleitung unbekannter Befehle an einen n8n-Workflow (Umgebungsvariable TELEGRAM_FORWARD_URL). Ohne Wert passiert nichts.
+_N8N_APP_RELEASE_WEBHOOK = os.getenv("TELEGRAM_FORWARD_URL", "").strip()
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +125,9 @@ def delete_webhook() -> dict:
 
 
 def _forward_to_n8n_app_release(update: dict[str, Any]) -> None:
-    """Forward a Telegram update to the N8N App Release webhook."""
+    """Forward a Telegram update to the N8N App Release webhook (nur wenn TELEGRAM_FORWARD_URL gesetzt ist)."""
+    if not _N8N_APP_RELEASE_WEBHOOK:
+        return
     try:
         data = json.dumps(update).encode("utf-8")
         req = Request(
