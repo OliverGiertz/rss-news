@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     wordpress_username: str | None = Field(default=None, validation_alias=AliasChoices("WORDPRESS_USERNAME", "WP_USERNAME"))
     wordpress_app_password: str | None = Field(default=None, validation_alias=AliasChoices("WORDPRESS_APP_PASSWORD", "WP_PASSWORD"))
     wordpress_default_status: str = "draft"
+    # False (Standard): Beitraege bleiben Entwuerfe und tragen nur den geplanten Termin als Datum.
+    # True: Beitraege mit Termin bekommen den WordPress-Status "future" und erscheinen zum Termin automatisch.
+    wordpress_schedule_as_future: bool = False
+    # False (Standard): keine Bilder. Kein Bild als Pflicht, kein Upload nach WordPress, kein Bildnachweis,
+    # keine Fotos in Telegram - nur der umformulierte Pressetext.
+    pipeline_use_images: bool = False
     # Tag hygiene: the rewriter proposes far more tags than a post needs, and
     # every unknown one used to be created on the spot - that is how 955 posts
     # accumulated 3.055 tags, 1.683 of them used exactly once.
@@ -47,8 +53,8 @@ class Settings(BaseSettings):
     n8n_api_key: str | None = Field(default=None, validation_alias=AliasChoices("N8N_API_KEY"))
 
     # Pipeline behaviour
-    pipeline_relevance_auto: int = 80    # >= this: auto-process
-    pipeline_relevance_warn: int = 60    # >= this: Telegram warning, else reject
+    pipeline_relevance_auto: int = 90    # >= this: auto-process (nur wirklich relevante Beitraege)
+    pipeline_relevance_warn: int = 90    # == auto: keine Grauzone, alles darunter wird abgelehnt (Telegram-Sammelmeldung)
     pipeline_max_drafts_per_day: int = 4
     pipeline_publish_hours: str = "9,12,15,18"  # comma-separated preferred publish hours (CET)
     pipeline_publish_start_hour: int = 9

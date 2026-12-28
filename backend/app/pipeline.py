@@ -317,35 +317,36 @@ def _process_article(article: dict[str, Any], stats: PipelineStats, settings: An
 
     article_id = int(article["id"])
 
-    # Auto-select image
-    _auto_select_image(article)
+    if settings.pipeline_use_images:
+        # Auto-select image
+        _auto_select_image(article)
 
-    # Reload to get updated image_review
-    article = get_article_by_id(article_id) or article
+        # Reload to get updated image_review
+        article = get_article_by_id(article_id) or article
 
-    # Exclude articles without a usable image
-    try:
-        meta = json.loads(article.get("meta_json") or "{}")
-    except Exception:
-        meta = {}
-    has_image = bool((meta.get("image_review") or {}).get("selected_url"))
-    if not has_image:
-        update_article_status(
-            article_id,
-            "no_image",
-            actor="pipeline",
-            note="Kein Bild vorhanden – Artikel ausgeschlossen",
-        )
-        stats.no_image += 1
-        logger.info("Artikel #%d ausgeschlossen: kein Bild gefunden", article_id)
+        # Exclude articles without a usable image
         try:
-            tg.send_message(
-                f"🖼️ <b>Kein Bild</b> – Artikel #{article_id} ausgeschlossen\n"
-                f"📰 {(article.get('title') or '')[:80]}"
-            )
+            meta = json.loads(article.get("meta_json") or "{}")
         except Exception:
-            pass
-        return
+            meta = {}
+        has_image = bool((meta.get("image_review") or {}).get("selected_url"))
+        if not has_image:
+            update_article_status(
+                article_id,
+                "no_image",
+                actor="pipeline",
+                note="Kein Bild vorhanden – Artikel ausgeschlossen",
+            )
+            stats.no_image += 1
+            logger.info("Artikel #%d ausgeschlossen: kein Bild gefunden", article_id)
+            try:
+                tg.send_message(
+                    f"🖼️ <b>Kein Bild</b> – Artikel #{article_id} ausgeschlossen\n"
+                    f"📰 {(article.get('title') or '')[:80]}"
+                )
+            except Exception:
+                pass
+            return
 
     # Score relevance
     try:

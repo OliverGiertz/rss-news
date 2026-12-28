@@ -7,6 +7,7 @@ from unittest.mock import patch
 from backend.app import config as config_module
 from backend.app import wordpress as wordpress_module
 from backend.app.db import init_db
+from backend.app.config import get_settings
 from backend.app.wordpress import publish_article_draft
 
 
@@ -41,6 +42,10 @@ class TestWordpressPublish(unittest.TestCase):
     @patch("backend.app.wordpress._upload_featured_media")
     @patch("backend.app.wordpress._wp_request")
     def test_publish_sets_featured_media_when_selected_image_exists(self, mock_wp_request, mock_upload_media) -> None:
+        # Bilder sind standardmaessig aus (PIPELINE_USE_IMAGES); dieser Test prueft den eingeschalteten Zweig.
+        os.environ["PIPELINE_USE_IMAGES"] = "true"
+        get_settings.cache_clear()
+        self.addCleanup(lambda: (os.environ.pop("PIPELINE_USE_IMAGES", None), get_settings.cache_clear()))
         mock_upload_media.return_value = 456
         mock_wp_request.return_value = {"id": 321, "link": "https://example.org/?p=321"}
 
@@ -61,6 +66,22 @@ class TestWordpressPublish(unittest.TestCase):
         self.assertIn("<!-- wp:paragraph -->", payload.get("content", ""))
         self.assertIn("<p>Inhalt</p>", payload.get("content", ""))
         self.assertNotIn("excerpt", payload)
+
+    @patch("backend.app.wordpress._upload_featured_media")
+    @patch("backend.app.wordpress._wp_request")
+    def test_publish_ignores_images_by_default(self, mock_wp_request, mock_upload_media) -> None:
+        mock_wp_request.return_value = {"id": 777, "link": "https://example.org/?p=777"}
+        article = {
+            "title": "Testartikel",
+            "content_raw": "Inhalt",
+            "source_url": "https://example.com/source",
+            "canonical_url": "https://example.com/source",
+            "meta_json": '{"image_review":{"selected_url":"https://example.com/image.jpg"}}',
+            "image_urls_json": '["https://example.com/image.jpg"]',
+        }
+        publish_article_draft(article)
+        mock_upload_media.assert_not_called()
+        self.assertNotIn("featured_media", mock_wp_request.call_args.kwargs["payload"])
 
     @patch("backend.app.wordpress._upload_featured_media")
     @patch("backend.app.wordpress._wp_request")

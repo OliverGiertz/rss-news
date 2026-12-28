@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import logging
+from html import escape as html_escape
 from typing import Any
 from urllib.error import URLError
 from urllib.parse import urlencode
@@ -218,7 +219,7 @@ def notify_new_draft(
         image_sel = (meta.get("extraction") or {}).get("image_selection") or {}
         image_url = image_sel.get("primary")
 
-    if image_url:
+    if image_url and get_settings().pipeline_use_images:
         send_photo_message(image_url, caption=text, reply_markup=keyboard)
     else:
         send_message(text, reply_markup=keyboard)
@@ -269,6 +270,9 @@ def notify_pending_review(article: dict[str, Any], score: int) -> None:
     ]
     if tags_str:
         text_parts.append(f"🏷 {tags_str}")
+    original = (article.get("canonical_url") or article.get("source_url") or "").strip()
+    if original.startswith(("http://", "https://")):
+        text_parts.append(f'📎 <a href="{html_escape(original, quote=True)}">Original-Artikel</a>')
     text_parts.append(f'🔗 <a href="{_portal_article_url(art_id)}">Diesen Artikel prüfen</a>')
     text_parts.append(f'📋 <a href="{_portal_queue_url()}">Alle wartenden Artikel</a>')
     text_parts.append(
@@ -276,7 +280,7 @@ def notify_pending_review(article: dict[str, Any], score: int) -> None:
     )
     text = "\n".join(text_parts)
 
-    image_url = _article_image_url(article)
+    image_url = _article_image_url(article) if get_settings().pipeline_use_images else None
     if image_url:
         send_photo_message(image_url, caption=text)
     else:
