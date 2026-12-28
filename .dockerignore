@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.env
+backend/.env
+logs
+data
+.dedupe
+backend/data
+*.db
+*.sqlite
+docs
+tests
+backend/tests
