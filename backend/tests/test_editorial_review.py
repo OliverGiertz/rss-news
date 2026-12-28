@@ -203,6 +203,19 @@ class TestPipelineGate(EditorialReviewTestBase):
         self.assertEqual(stats.warnings, 0)
         self.assertFalse(self.warned)
 
+    def test_scoring_failure_does_not_reject_the_article(self) -> None:
+        from backend.app import telegram_bot
+
+        article = get_article_by_id(self._create_article(with_image=False))
+        stats = pipeline_module.PipelineStats()
+        with patch.object(pipeline_module, "score_article_relevance", side_effect=RuntimeError("HTTP Error 429")), \
+             patch.object(telegram_bot, "send_message"):
+            with self.assertRaises(pipeline_module.ScoringUnavailable):
+                pipeline_module._process_article(article, stats, config_module.get_settings())
+        # Status unveraendert: der Artikel wird beim naechsten Lauf erneut bewertet.
+        self.assertEqual(get_article_by_id(article["id"])["status"], "new")
+        self.assertEqual(stats.rejected, 0)
+
     def test_article_at_the_threshold_goes_on(self) -> None:
         stats = self._run_pipeline_for(90, with_image=False)
         self.assertEqual(stats.pending_review, 1)
