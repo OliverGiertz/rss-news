@@ -1,3 +1,9 @@
+## [1.10.1] - 2026-12-28
+
+### 🛠 Fix: Bewertungsfehler lehnen Artikel nicht mehr ab
+  - Scheitert die Relevanzbewertung technisch (OpenAI nicht erreichbar, Guthaben leer, Ratenlimit, unlesbare Antwort), bleibt der Artikel im Status `new` und wird beim nächsten Lauf erneut bewertet. Bisher wurde er mit Score 0 dauerhaft abgelehnt.
+  - Nach 3 Bewertungsfehlern in Folge bricht der Lauf ab und sendet genau eine Telegram-Meldung statt einer je Artikel.
+
 ## [1.10.0] - 2026-12-28
 
 ### 🐳 Docker-Betrieb und neue Standardlogik

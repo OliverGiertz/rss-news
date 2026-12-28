@@ -39,6 +39,14 @@ from .wordpress import publish_article_draft, selected_image_exists, update_wp_p
 logger = logging.getLogger(__name__)
 
 
+class ScoringUnavailable(RuntimeError):
+    """Die Relevanzbewertung war technisch nicht moeglich (z. B. OpenAI nicht erreichbar, Guthaben leer).
+
+    Der Artikel bleibt unveraendert (Status `new`) und wird beim naechsten Lauf erneut bewertet,
+    statt mit Score 0 dauerhaft abgelehnt zu werden.
+    """
+
+
 @dataclass
 class PipelineStats:
     ingested: int = 0
@@ -277,10 +285,24 @@ def run_auto_pipeline(trigger: str = "auto") -> dict[str, Any]:
     # Step 2: Process new articles
     new_articles = list_articles(limit=100, status_filter="new")
 
+    scoring_failures = 0
     for article in new_articles:
         article_id = int(article["id"])
         try:
             _process_article(article, stats, settings)
+            scoring_failures = 0
+        except ScoringUnavailable as exc:
+            # Kein Telegram-Alarm je Artikel; nach 3 Fehlern in Folge bricht der Lauf ab (eine Meldung).
+            scoring_failures += 1
+            stats.errors += 1
+            if scoring_failures >= 3:
+                logger.error("Pipeline abgebrochen: Relevanzbewertung nicht moeglich (%s)", exc)
+                tg.notify_error(
+                    "Relevanzbewertung nicht möglich, Lauf abgebrochen. Die Artikel bleiben unverändert "
+                    f"und kommen beim nächsten Lauf dran. Ursache: {str(exc)[:200]}"
+                )
+                break
+            continue
         except Exception as exc:
             logger.error("Fehler bei Artikel #%d: %s", article_id, exc)
             tg.notify_error(f"Fehler bei Artikel #{article_id} ({article.get('title','?')[:50]}): {exc}")
@@ -352,8 +374,12 @@ def _process_article(article: dict[str, Any], stats: PipelineStats, settings: An
     try:
         relevance = score_article_relevance(article)
     except Exception as exc:
+        # Technischer Fehler (OpenAI nicht erreichbar, Guthaben leer, Ratenlimit): NICHT ablehnen.
+        # Der Artikel bleibt "new" und kommt beim naechsten Lauf erneut dran.
         logger.warning("Relevanz-Scoring für #%d fehlgeschlagen: %s", article_id, exc)
-        relevance = {"score": 0, "reason": f"Scoring-Fehler: {exc}", "topics": []}
+        raise ScoringUnavailable(str(exc)) from exc
+    if relevance.get("reason") == "Parsing-Fehler bei Relevanz-Score":
+        raise ScoringUnavailable("Antwort der Bewertung nicht lesbar")
 
     score = relevance.get("score", 0)
     reason = relevance.get("reason", "")
