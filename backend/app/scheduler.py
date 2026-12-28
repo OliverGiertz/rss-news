@@ -100,7 +100,7 @@ def _fetch_wp_future_datetimes() -> list[datetime]:
         for page in range(1, 21):
             url = (
                 f"{settings.wordpress_base_url}/wp-json/wp/v2/posts"
-                f"?status=future&per_page=100&page={page}&orderby=date&order=asc&_fields=id,date"
+                f"?status=future,draft&per_page=100&page={page}&orderby=date&order=asc&_fields=id,date"
             )
             req = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
             with urllib.request.urlopen(req, timeout=10) as resp:

@@ -80,3 +80,10 @@ bash scripts/smoke_backend.sh
 
 ## Hinweis
 Passwort-Hashing und CSRF/Rate-Limit sind als naechste Ausbaustufe vorgesehen.
+
+## Betrieb mit Docker
+- Image bauen: `docker build -t rss-news .` (Python 3.12, Benutzer 10001, kein root).
+- Daten liegen unter `/data` (Volume, SQLite `rss_news.db`), Konfiguration nur ueber Umgebungsvariablen (siehe `backend/.env.example`), keine `.env` im Image.
+- Port 8000 im Container, Gesundheitspruefung `GET /health`.
+- Empfohlene Haertung: `--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges`.
+- Im Betrieb bei VanityOnTour laeuft der Container ueber die Ansible-Rolle `rss_news` im Repo `vot-bootstack` (eigenes internes Netz, Caddy davor, n8n ruft `/api/n8n/pipeline` auf). Der fruehere SSH-Deploy-Workflow wurde entfernt.

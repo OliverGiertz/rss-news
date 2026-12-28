@@ -463,7 +463,7 @@ def _build_attribution_block(article: dict[str, Any]) -> str:
     credit = ""
     try:
         meta = json.loads(meta_json or "{}")
-        selected_url = (meta.get("image_review") or {}).get("selected_url") or ""
+        selected_url = ((meta.get("image_review") or {}).get("selected_url") or "") if get_settings().pipeline_use_images else ""
         if selected_url:
             img_meta = _get_image_meta_for_url(meta_json, selected_url)
             raw_credit = (img_meta.get("credit") or "").strip()
@@ -543,14 +543,15 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
     source_url = article.get("source_url") or ""
 
     featured_media_id = None
-    selected_image_url = _selected_image_url_from_meta(article.get("meta_json"))
+    use_images = bool(settings.pipeline_use_images)
+    selected_image_url = _selected_image_url_from_meta(article.get("meta_json")) if use_images else None
 
     # Build candidate list: primary selected URL + fallbacks from image_urls_json
     image_candidates: list[str] = []
     if selected_image_url and _is_usable_image_url(selected_image_url):
         image_candidates.append(selected_image_url)
     try:
-        extra_urls = json.loads(article.get("image_urls_json") or "[]")
+        extra_urls = json.loads(article.get("image_urls_json") or "[]") if use_images else []
         for u in extra_urls:
             if u and u not in image_candidates and _is_usable_image_url(u):
                 image_candidates.append(u)
@@ -595,12 +596,13 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
         payload["date"] = scheduled_at  # e.g. "2026-03-24T09:00:00"
         # Use status "future" so WP schedules auto-publishing at the given date.
         # WP ignores date for drafts and shows "Sofort veröffentlichen" instead.
-        try:
-            from datetime import datetime as _dt
-            if _dt.fromisoformat(scheduled_at) > _dt.now():
-                payload["status"] = "future"
-        except Exception:
-            pass
+        if settings.wordpress_schedule_as_future:
+            try:
+                from datetime import datetime as _dt
+                if _dt.fromisoformat(scheduled_at) > _dt.now():
+                    payload["status"] = "future"
+            except Exception:
+                pass
     if publish_now:
         payload["status"] = "publish"
 
@@ -663,6 +665,9 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
 
 
 def selected_image_exists(article: dict[str, Any]) -> bool:
+    """Bildpflicht. Ohne Bilder (Standard, PIPELINE_USE_IMAGES=false) ist sie immer erfuellt."""
+    if not get_settings().pipeline_use_images:
+        return True
     return _selected_image_url_from_meta(article.get("meta_json")) is not None
 
 
@@ -679,7 +684,11 @@ def update_wp_post_schedule(wp_post_id: int, scheduled_at: str, publish_now: boo
         raise RuntimeError("WordPress Konfiguration fehlt")
     auth = _auth_header(settings.wordpress_username, settings.wordpress_app_password)
 
-    payload = {"date": scheduled_at, "status": "publish" if publish_now else "future"}
+    payload = {"date": scheduled_at}
+    if publish_now:
+        payload["status"] = "publish"
+    elif settings.wordpress_schedule_as_future:
+        payload["status"] = "future"
     result = _wp_request(
         base_url=settings.wordpress_base_url,
         auth_header=auth,

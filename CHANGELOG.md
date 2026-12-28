@@ -1,3 +1,13 @@
+## [1.10.0] - 2026-12-28
+
+### 🐳 Docker-Betrieb und neue Standardlogik
+  - Dockerfile (Python 3.12, Benutzer 10001, Daten unter `/data`, Healthcheck `/health`); Betrieb im Repo `vot-bootstack` (Rolle `rss_news`). Alter SSH-Deploy-Workflow entfernt.
+  - **Keine Bilder mehr** (`PIPELINE_USE_IMAGES=false`, Standard): keine Bildpflicht, kein Bild-Upload nach WordPress, kein Bildnachweis, keine Fotos in Telegram - nur der umformulierte Pressetext.
+  - **Nur wirklich relevante Beiträge:** Schwelle `PIPELINE_RELEVANCE_AUTO=90`, keine Grauzone mehr (`PIPELINE_RELEVANCE_WARN=90`); alles darunter wird abgelehnt und erscheint in der Sammelmeldung.
+  - **Entwurf mit Termin:** Beiträge bleiben WordPress-Entwürfe und tragen den geplanten Termin als Datum (`WORDPRESS_SCHEDULE_AS_FUTURE=false`, Standard). Mit `true` gilt wie früher der Status „geplant“. Der Terminplan berücksichtigt auch Entwürfe mit Datum.
+  - Telegram-Freigabemeldung enthält jetzt den Link zum Original-Artikel.
+  - Sicherheit: `X-API-Key` nur noch per Header und zeitkonstant geprüft; der Telegram-Webhook nimmt nur Anfragen mit Geheimnis an; Weiterleitung unbekannter Befehle an n8n nur noch bei gesetzter `TELEGRAM_FORWARD_URL`.
+
 ## [1.9.0] - 2026-09-04
 
 ### 📅 Veröffentlichungstermin bei der Freigabe wählbar

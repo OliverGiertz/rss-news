@@ -175,9 +175,38 @@ class TestPipelineGate(EditorialReviewTestBase):
         self.assertEqual(stats.pending_review, 1)
         self.assertEqual(stats.drafts_created, 0)
 
-        stored = get_article_by_id(article_id)
-        self.assertEqual(stored["status"], "pending_review")
-        self.assertIsNone(stored["wp_post_id"])
+    def _run_pipeline_for(self, score: int, *, with_image: bool) -> pipeline_module.PipelineStats:
+        from backend.app import telegram_bot
+
+        article = get_article_by_id(self._create_article(with_image=with_image))
+        stats = pipeline_module.PipelineStats()
+        with patch.object(pipeline_module, "score_article_relevance", return_value={"score": score, "reason": "x", "topics": []}), \
+             patch.object(pipeline_module, "rewrite_article_text", return_value=LONG_TEXT), \
+             patch.object(pipeline_module, "generate_article_tags", return_value=["Camping"]), \
+             patch.object(telegram_bot, "notify_pending_review"), \
+             patch.object(telegram_bot, "notify_relevance_warning") as warn, \
+             patch.object(telegram_bot, "send_message"):
+            pipeline_module._process_article(article, stats, config_module.get_settings())
+        self.warned = warn.called
+        return stats
+
+    def test_article_without_image_is_processed_by_default(self) -> None:
+        stats = self._run_pipeline_for(95, with_image=False)
+        self.assertEqual(stats.no_image, 0)
+        self.assertEqual(stats.pending_review, 1)
+
+    def test_article_just_below_the_threshold_is_rejected_without_warning(self) -> None:
+        # Standard: Schwelle 90, keine Grauzone. 89 wird abgelehnt, ohne Warnung.
+        stats = self._run_pipeline_for(89, with_image=False)
+        self.assertEqual(stats.pending_review, 0)
+        self.assertEqual(stats.rejected, 1)
+        self.assertEqual(stats.warnings, 0)
+        self.assertFalse(self.warned)
+
+    def test_article_at_the_threshold_goes_on(self) -> None:
+        stats = self._run_pipeline_for(90, with_image=False)
+        self.assertEqual(stats.pending_review, 1)
+        self.assertEqual(stats.rejected, 0)
 
 
 class TestApproveArticle(EditorialReviewTestBase):
@@ -208,17 +237,35 @@ class TestApproveArticle(EditorialReviewTestBase):
         events = json.loads(stored["meta_json"]).get("review_events", [])
         self.assertTrue(any(e.get("event") == "editorial_review" for e in events))
 
-    def test_approval_refuses_article_without_image(self) -> None:
+    def test_approval_refuses_article_without_image_when_images_are_enabled(self) -> None:
+        os.environ["PIPELINE_USE_IMAGES"] = "true"
+        config_module.get_settings.cache_clear()
+        try:
+            article_id = self._create_article(status="pending_review", rewritten=LONG_TEXT, with_image=False)
+
+            with patch.object(pipeline_module, "publish_article_draft") as wp_draft:
+                with self.assertRaises(ValueError):
+                    pipeline_module.approve_article(article_id, actor="oliver")
+
+            wp_draft.assert_not_called()
+            stored = get_article_by_id(article_id)
+            self.assertIsNone(stored["editorial_review_at"])
+            self.assertEqual(stored["status"], "pending_review")
+        finally:
+            os.environ.pop("PIPELINE_USE_IMAGES", None)
+            config_module.get_settings.cache_clear()
+
+    def test_approval_needs_no_image_by_default(self) -> None:
         article_id = self._create_article(status="pending_review", rewritten=LONG_TEXT, with_image=False)
 
-        with patch.object(pipeline_module, "publish_article_draft") as wp_draft:
-            with self.assertRaises(ValueError):
-                pipeline_module.approve_article(article_id, actor="oliver")
+        plan = SlotPlan(datetime(2026, 8, 25, 9, 0), kind="raster")
+        with patch.object(pipeline_module, "set_publish_slot", return_value=plan), \
+             patch.object(pipeline_module, "publish_article_draft", return_value=(4712, "https://blog/p/4712")) as wp_draft:
+            result = pipeline_module.approve_article(article_id, actor="oliver")
 
-        wp_draft.assert_not_called()
-        stored = get_article_by_id(article_id)
-        self.assertIsNone(stored["editorial_review_at"])
-        self.assertEqual(stored["status"], "pending_review")
+        wp_draft.assert_called_once()
+        self.assertEqual(result["wp_post_id"], 4712)
+        self.assertEqual(get_article_by_id(article_id)["status"], "approved")
 
     def test_approval_refuses_article_without_rewrite(self) -> None:
         article_id = self._create_article(status="pending_review", rewritten=None)
@@ -581,13 +628,31 @@ class TestTelegramLinks(EditorialReviewTestBase):
                  patch.object(telegram_bot, "send_message") as plain:
                 telegram_bot.notify_pending_review(article, score=88)
 
-            # Article has an image, so it goes out as a photo message.
-            caption = photo.call_args.kwargs["caption"]
-            plain.assert_not_called()
-            self.assertIn(f'href="https://news.example.de/admin/articles/{article_id}"', caption)
-            self.assertIn('href="https://news.example.de/admin/freigabe"', caption)
+            # Ohne Bilder (Standard) geht die Meldung als reiner Text raus, mit Link zum Original.
+            photo.assert_not_called()
+            text = plain.call_args.args[0]
+            self.assertIn(f'href="https://news.example.de/admin/articles/{article_id}"', text)
+            self.assertIn('href="https://news.example.de/admin/freigabe"', text)
+            self.assertIn('href="https://example.org/artikel-1"', text)
+            self.assertIn("88/100", text)
         finally:
             os.environ.pop("PORTAL_BASE_URL", None)
+            config_module.get_settings.cache_clear()
+
+    def test_pending_notification_sends_photo_when_images_are_enabled(self) -> None:
+        from backend.app import telegram_bot
+
+        os.environ["PIPELINE_USE_IMAGES"] = "true"
+        config_module.get_settings.cache_clear()
+        try:
+            article = get_article_by_id(self._create_article(status="pending_review", rewritten=LONG_TEXT))
+            with patch.object(telegram_bot, "send_photo_message") as photo, \
+                 patch.object(telegram_bot, "send_message") as plain:
+                telegram_bot.notify_pending_review(article, score=88)
+            photo.assert_called_once()
+            plain.assert_not_called()
+        finally:
+            os.environ.pop("PIPELINE_USE_IMAGES", None)
             config_module.get_settings.cache_clear()
 
     def test_pipeline_summary_links_to_the_queue_when_something_waits(self) -> None:
@@ -622,3 +687,52 @@ class TestLegacyArticlesKeepPublishing(EditorialReviewTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWordPressDraftWithoutImages(EditorialReviewTestBase):
+    """Entwurf mit geplantem Termin, ohne Bilder (Standard)."""
+
+    def _publish(self, article: dict) -> dict:
+        from backend.app import wordpress
+
+        os.environ["WP_BASE_URL"] = "https://blog.example"
+        os.environ["WP_USERNAME"] = "u"
+        os.environ["WP_PASSWORD"] = "p"
+        config_module.get_settings.cache_clear()
+        captured: dict = {}
+
+        def fake_request(**kwargs):
+            if kwargs.get("endpoint", "").startswith("posts"):
+                captured.update(kwargs["payload"])
+            return {"id": 99, "link": "https://blog.example/?p=99"}
+
+        try:
+            with patch.object(wordpress, "_wp_request", side_effect=fake_request), \
+                 patch.object(wordpress, "_upload_featured_media") as upload, \
+                 patch.object(wordpress, "_resolve_wp_tag_ids", return_value=[]), \
+                 patch.object(wordpress, "_resolve_wp_category_id", return_value=None):
+                wordpress.publish_article_draft(article)
+            self.upload_called = upload.called
+        finally:
+            for key in ("WP_BASE_URL", "WP_USERNAME", "WP_PASSWORD", "WORDPRESS_SCHEDULE_AS_FUTURE"):
+                os.environ.pop(key, None)
+            config_module.get_settings.cache_clear()
+        return captured
+
+    def _article(self) -> dict:
+        article = get_article_by_id(self._create_article(status="approved", rewritten=LONG_TEXT))
+        article["scheduled_publish_at"] = "2099-01-05T09:00:00"
+        return article
+
+    def test_stays_a_draft_with_the_planned_date_and_uploads_no_image(self) -> None:
+        payload = self._publish(self._article())
+        self.assertEqual(payload["status"], "draft")
+        self.assertEqual(payload["date"], "2099-01-05T09:00:00")
+        self.assertNotIn("featured_media", payload)
+        self.assertFalse(self.upload_called)
+        self.assertNotIn("Bildnachweis", payload["content"])
+
+    def test_future_status_only_when_switched_on(self) -> None:
+        os.environ["WORDPRESS_SCHEDULE_AS_FUTURE"] = "true"
+        payload = self._publish(self._article())
+        self.assertEqual(payload["status"], "future")
