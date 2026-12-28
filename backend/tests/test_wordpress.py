@@ -16,6 +16,8 @@ class TestWordpressPublish(unittest.TestCase):
         os.environ["WORDPRESS_BASE_URL"] = "https://example.org"
         os.environ["WORDPRESS_USERNAME"] = "wp-user"
         os.environ["WORDPRESS_APP_PASSWORD"] = "wp-pass"
+        # Die aelteren Tag-Tests pruefen die strenge Anlage-Regel; die Mindestzahl hat einen eigenen Test.
+        os.environ["WORDPRESS_MIN_TAGS_PER_POST"] = "0"
         # Publishing records tag proposals, so it needs a database of its own -
         # otherwise the tests would write into the live one.
         self.tmp_dir = tempfile.TemporaryDirectory()
@@ -431,6 +433,45 @@ class TestWordpressPublish(unittest.TestCase):
         self.assertEqual(payload.get("categories"), [2200])
         mock_seo.assert_called_once()
         self.assertIn("vanlife", mock_seo.call_args.args[2])
+
+    @patch("backend.app.wordpress.rewrite.generate_seo_and_category")
+    @patch("backend.app.wordpress._upload_featured_media")
+    @patch("backend.app.wordpress._wp_request")
+    def test_publish_always_assigns_tags(self, mock_wp_request, mock_upload_media, mock_seo) -> None:
+        # Keiner der erzeugten Tags existiert; die KI waehlt aus dem Bestand.
+        mock_seo.return_value = {"seo_title": "T", "seo_description": "D", "category": "", "tags": ["Camping", "Familienurlaub"]}
+        created = []
+
+        def _fake(**kwargs):
+            endpoint = kwargs.get("endpoint", "")
+            method = kwargs.get("method")
+            if method == "GET" and endpoint.startswith("tags?per_page=100"):
+                return [{"id": 5, "name": "Camping"}, {"id": 6, "name": "Familienurlaub"}]
+            if method == "GET" and endpoint.startswith("tags?search="):
+                return []
+            if method == "POST" and endpoint == "tags":
+                created.append(kwargs["payload"]["name"])
+                return {"id": 100 + len(created)}
+            if method == "POST" and endpoint == "posts":
+                return {"id": 906, "link": "https://example.org/?p=906"}
+            return {}
+
+        mock_wp_request.side_effect = _fake
+        article = {
+            "title": "Neuer Platz am Wasser",
+            "content_raw": "Inhalt",
+            "source_url": "https://example.com/source",
+            "canonical_url": "https://example.com/source",
+            "meta_json": '{"generated_tags":["ADAC-Superplatz","Landal Sonnenberg","Weinregion"]}',
+        }
+        os.environ["WORDPRESS_MIN_TAGS_PER_POST"] = "3"
+        config_module.get_settings.cache_clear()
+        publish_article_draft(article)
+        payload = [c for c in mock_wp_request.call_args_list if c.kwargs.get("endpoint") == "posts"][0].kwargs["payload"]
+        # 2 aus dem Bestand + 1 neu angelegt, um auf die Mindestzahl 3 zu kommen
+        self.assertEqual(payload["tags"][:2], [5, 6])
+        self.assertEqual(len(payload["tags"]), 3)
+        self.assertEqual(created, ["ADAC-Superplatz"])
 
 
 if __name__ == "__main__":

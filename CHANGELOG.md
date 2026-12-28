@@ -1,3 +1,9 @@
+## [1.11.1] - 2026-12-28
+
+### 🏷 Schlagwörter: jeder Beitrag bekommt welche
+  - Bisher wurden erzeugte Tags nur zugewiesen, wenn es sie in WordPress exakt gab; neue entstanden erst nach mehreren Vorschlägen. Mit frischer Datenbank (leerer Zähler) blieb ein Beitrag deshalb ohne Tags.
+  - Jetzt wählt die KI zusätzlich 3 bis 5 Tags aus den vorhandenen WordPress-Tags (meistgenutzte 300, nur exakte Schreibweise). Kommen so weniger als `WORDPRESS_MIN_TAGS_PER_POST` (3) zusammen, werden erzeugte Tags neu angelegt, bis die Mindestzahl erreicht ist.
+
 ## [1.11.0] - 2026-12-28
 
 ### 🏷 Kategorie und SEO beim Anlegen in WordPress

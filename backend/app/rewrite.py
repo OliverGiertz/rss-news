@@ -217,7 +217,10 @@ def _cut(text: str, limit: int) -> str:
 
 
 def generate_seo_and_category(
-    title: str, text: str, category_slugs: list[str] | None = None
+    title: str,
+    text: str,
+    category_slugs: list[str] | None = None,
+    existing_tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """SEO-Titel, Meta-Beschreibung und (optional) Kategorie in einem OpenAI-Aufruf.
 
@@ -236,14 +239,22 @@ def generate_seo_and_category(
             + ". Hinweise: stellplaetze = Stell- und Campingplaetze; fahrzeug = Technik am Van; "
             "news = News und Branche; recht-vorschriften = Recht und Maut."
         )
+    tag_hint = ""
+    if existing_tags:
+        tag_hint = (
+            " Waehle ausserdem 3 bis 5 passende Schlagwoerter ausschliesslich aus dieser Liste "
+            "(exakte Schreibweise, nichts erfinden): " + "; ".join(existing_tags[:300]) + "."
+        )
     prompt = (
         "Erstelle SEO-Angaben fuer einen deutschen Blogbeitrag. "
         f"seo_title: maximal {SEO_TITLE_MAX} Zeichen, praegnant, Hauptthema vorn, kein Clickbait. "
         f"seo_description: {SEO_DESCRIPTION_MAX - 25} bis {SEO_DESCRIPTION_MAX} Zeichen, "
         "Du-Form oder neutral, nennt den Nutzen, vollstaendiger Satz, keine Anfuehrungszeichen."
         + cat_hint
+        + tag_hint
         + ' Antworte ausschliesslich als JSON-Objekt mit den Schluesseln "seo_title", '
-        '"seo_description"' + (', "category"' if category_slugs else "") + ".\n\n"
+        '"seo_description"' + (', "category"' if category_slugs else "")
+        + (', "tags" (Array)' if existing_tags else "") + ".\n\n"
         f"Titel: {title}\n\nText:\n{plain}"
     )
     raw = _openai_chat("Du bist ein SEO-Redakteur fuer einen Camping- und Vanlife-Blog.", prompt, temperature=0.2)
@@ -257,7 +268,11 @@ def generate_seo_and_category(
     category = str(data.get("category") or "").strip().lower()
     if category not in (category_slugs or []):
         category = ""
+    known = {t.casefold(): t for t in (existing_tags or [])}
+    raw_tags = data.get("tags") if isinstance(data.get("tags"), list) else []
+    tags = [known[str(t).strip().casefold()] for t in raw_tags if str(t).strip().casefold() in known][:5]
     return {
+        "tags": tags,
         "seo_title": _cut(str(data.get("seo_title") or ""), SEO_TITLE_MAX),
         "seo_description": _cut(str(data.get("seo_description") or ""), SEO_DESCRIPTION_MAX),
         "category": category,

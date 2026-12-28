@@ -159,6 +159,29 @@ def _resolve_wp_tag_ids(
     return ids
 
 
+def _list_wp_tags(*, base_url: str, auth_header: str, limit: int = 300) -> list[dict[str, Any]]:
+    """Bestehende WordPress-Tags (meistgenutzte zuerst) als [{"id", "name"}]; bei Fehler leer."""
+    out: list[dict[str, Any]] = []
+    try:
+        page = 1
+        while len(out) < limit:
+            rows = _wp_request(
+                base_url=base_url, auth_header=auth_header, method="GET",
+                endpoint=f"tags?per_page=100&orderby=count&order=desc&page={page}&_fields=id,name,count",
+            )
+            if not isinstance(rows, list) or not rows:
+                break
+            for row in rows:
+                if isinstance(row, dict) and int(row.get("id", 0) or 0) > 0 and row.get("name"):
+                    out.append({"id": int(row["id"]), "name": _html_unescape(str(row["name"]))})
+            if len(rows) < 100:
+                break
+            page += 1
+    except Exception as exc:
+        _logger.warning("WordPress-Tags nicht lesbar: %s", exc)
+    return out[:limit]
+
+
 def _creatable_tag_names(tags: list[str], article_id: Any) -> set[str]:
     """Casefolded names that may be created as new WordPress tags.
 
@@ -612,19 +635,11 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
     # Only the leading few tags reach WordPress; the full list still feeds the
     # category rules below, which were validated against it.
     wp_tag_names = tag_names[: max(0, settings.wordpress_max_tags_per_post)]
-    tag_ids = _resolve_wp_tag_ids(
-        base_url=settings.wordpress_base_url,
-        auth_header=auth,
-        tags=wp_tag_names,
-        creatable=_creatable_tag_names(wp_tag_names, article.get("id")),
-    )
-    if tag_ids:
-        payload["tags"] = tag_ids
-
     # Kategorie: zuerst die Stichwort-Regeln, sonst schlaegt OpenAI aus der festen
     # Liste vor. Ohne Treffer bleibt der Beitrag in "Allgemein" - eine falsche
     # Kategorie faellt spaeter schwerer auf als ein paar Beitraege im Sammelbecken.
     slug = categorize.category_slug(title, tag_names)
+    existing_tags = _list_wp_tags(base_url=settings.wordpress_base_url, auth_header=auth)
     seo: dict[str, Any] = {}
     if settings.wordpress_seo_enabled or not slug:
         try:
@@ -632,6 +647,7 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
                 title,
                 article.get("content_rewritten") or article.get("content_raw") or "",
                 None if slug else categorize.allowed_slugs(),
+                existing_tags=[t["name"] for t in existing_tags],
             )
         except Exception as seo_exc:  # SEO/Kategorie sind Zugabe, Veroeffentlichen darf nie daran scheitern
             _logger.warning("SEO/Kategorie-Erzeugung fehlgeschlagen fuer Artikel #%s: %s", article.get("id"), seo_exc)
@@ -662,6 +678,37 @@ def publish_article_draft(article: dict[str, Any], publish_now: bool = False) ->
             seo_meta["_open_graph_title"] = seo["seo_title"]
             seo_meta["_twitter_title"] = seo["seo_title"]
         payload["meta"] = seo_meta
+
+    # Schlagwoerter: Jeder Beitrag bekommt welche. Reihenfolge: (1) exakte Treffer der
+    # erzeugten Tags im Bestand, (2) Auswahl der KI aus dem Bestand, (3) nur wenn
+    # danach weniger als WORDPRESS_MIN_TAGS_PER_POST uebrig sind, werden erzeugte Tags
+    # neu angelegt. Die uebrige Zurueckhaltung beim Anlegen bleibt bestehen.
+    by_name = {t["name"].casefold(): t["id"] for t in existing_tags}
+    tag_ids = _resolve_wp_tag_ids(
+        base_url=settings.wordpress_base_url,
+        auth_header=auth,
+        tags=wp_tag_names,
+        creatable=_creatable_tag_names(wp_tag_names, article.get("id")),
+    )
+    for name in seo.get("tags") or []:
+        tid = by_name.get(str(name).strip().casefold())
+        if tid and tid not in tag_ids:
+            tag_ids.append(tid)
+    max_tags = max(0, settings.wordpress_max_tags_per_post)
+    tag_ids = tag_ids[:max_tags]
+    missing = max(0, min(settings.wordpress_min_tags_per_post, max_tags) - len(tag_ids))
+    if missing:
+        candidates = [n for n in wp_tag_names if n.strip().casefold() not in by_name][:missing]
+        for tid in _resolve_wp_tag_ids(
+            base_url=settings.wordpress_base_url,
+            auth_header=auth,
+            tags=candidates,
+            creatable={n.casefold() for n in candidates},
+        ):
+            if tid not in tag_ids:
+                tag_ids.append(tid)
+    if tag_ids:
+        payload["tags"] = tag_ids
 
     if wp_post_id:
         result = _wp_request(
